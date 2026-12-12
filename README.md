@@ -1,124 +1,56 @@
-# SAE 33 - Centre de tri de colis
+# Centre de tri de colis : simulation en C avec processus, threads et tubes
 
-## Pour commencer : comment utiliser Git ?
+Un projet de **programmation système** en C : simuler un centre de tri postal où plusieurs unités travaillent en parallèle, en faisant communiquer des processus et des threads par tubes (*pipes*) et signaux Unix.
 
-### Comment installer Git et clôner le dépôt sur sa machine locale ?
+Projet de 2ᵉ année de BUT Informatique (SAÉ « Système »), prévu à trois. Langage : **C**, sur Linux.
 
-1] Installer Git sur sa machine puis taper dans l'invite de commande :
+> **État du dépôt :** le projet en est à ses premières étapes. Le sujet et l'architecture sont posés et décrits ci-dessous ; le code présent est un premier exercice de communication par tubes, pas encore le centre de tri complet.
 
-```sh
-sudo apt install git
-```
+## L'idée
 
-2] Configurer vos informations d'utilisateur :
+Des colis arrivent un par un. Chacun a un identifiant, une zone de destination (A, B ou C) et un poids. Le centre doit vérifier qu'il est valide, l'envoyer vers la bonne zone, mettre à jour les statistiques de la zone et celles du centre entier. Les trois zones travaillent en même temps. La simulation s'arrête après 20 colis valides, ou quand l'utilisateur tape `QUIT`.
 
-```sh
-git config --global user.name "[Prenom] [Nom]"
-git config --global user.email "[login]@unistra.fr"
-```
+L'utilisateur pilote tout avec trois commandes : `COLIS <id> <destination> <poids>`, `ETAT` et `QUIT`. Une commande invalide ne doit jamais faire planter le programme.
 
-3] Clôner le dépôt "SAE 33 - Centre de tri de colis" sur sa machine locale :
+## Pourquoi c'est intéressant
 
-```sh
-git clone https://git.unistra.fr/trio-de-ayoub/sae-33-centre-de-tri-de-colis.git
-```
+Le centre de tri n'est qu'un prétexte. Ce que le projet fait travailler, c'est la façon dont un système d'exploitation permet à plusieurs programmes de **s'exécuter en parallèle et de se parler sans se marcher dessus** : créer des processus, lancer des threads, faire passer des données d'un point à un autre, et arrêter proprement tout ce monde.
 
-Si toutes les étapes ont été respectées, vous avez maintenant un dossier `sae-33-centre-de-tri-de-colis` sur votre machine qui contient tous les éléments du dépôt Git.
+## L'architecture prévue
 
-### Comment envoyer son travail ?
-
-1] Le fichier `.gitignore` (à la racine du dépôt) indique à Git quels fichiers ignorer : les fichiers compilés, le fichier journal et les pipes nommés (qui apparaissent comme des fichiers sur le disque). Il se crée une seule fois, puis les autres le récupèrent avec `git pull` :
-
-```sh
-cat > .gitignore << 'EOF'
-# Compilation
-Code/bin/
-Code/build/
-Code/*.o
-Code/main
-Code/tri
-Code/affichage
-
-# Journal et pipes nommés
-*.log
-*.fifo
-
-# Éditeurs
-.vscode/
-*.swp
-EOF
-```
-
-Si un fichier à ignorer a déjà été envoyé, il faut le retirer du suivi (sans le supprimer de sa machine) :
-
-```sh
-git rm --cached <fichier>
-git commit -m "Retrait d'un fichier ignoré"
-```
-
-2] Ajouter les fichiers modifiés à la zone de préparation :
-
-```sh
-cd sae-33-centre-de-tri-de-colis
-git add .
-git status
-```
-
-3] Créer un commit :
-
-```sh
-git commit -m "nom_commit"
-```
-
-4] Envoyer ses commits vers le dépôt distant :
-
-```sh
-git push
-```
-
-### Comment mettre à jour son clone ?
-
-```sh
-cd sae-33-centre-de-tri-de-colis
-git pull origin main
-```
-
-Il est important de mettre à jour son dépôt avant de modifier un fichier pour obtenir les mises à jour des autres commits.
-
----
-
-## Le sujet
-
-On simule un centre de tri de colis. L'utilisateur tape des commandes :
-
-- `COLIS <id> <destination> <poids>` : un colis arrive
-- `ETAT` : affiche l'état du centre
-- `QUIT` : arrête tout proprement
-
-Un colis est valide si son id n'est pas vide, sa destination vaut `A`, `B` ou `C` et son poids est > 0. Une commande invalide ne doit pas faire planter le programme.
-
-Chaque colis valide est envoyé vers sa zone (A, B ou C). Chaque zone compte ses colis et son poids total, et le centre tient des stats globales (colis traités, poids total, dernier colis). Les 3 zones tournent en parallèle.
-
-La simulation s'arrête au bout de **20 colis valides** ou sur `QUIT`.
-
-## Ce qu'on doit utiliser
-
-**3 processus :**
-
-- **Main** : lit les commandes au clavier et les envoie à TRI par un **pipe nommé**.
-- **TRI** : fait tout le travail avec **6 threads** (détail ci-dessous).
-- **Affichage** : reçoit l'état du centre par un **pipe nommé**, l'affiche dans la console et écrit l'historique dans un fichier journal.
-
-**Les 6 threads de TRI :**
-
-- **Main** : crée les autres threads, lit le pipe nommé venant du processus Main, passe les `COLIS` au thread Tri par un **pipe anonyme**, et gère `QUIT` en arrêtant tout le monde avec des **signaux**.
-- **Tri & Routage** : valide le colis et l'envoie à la bonne zone par **3 pipes anonymes** (un par zone).
-- **Zone A / B / C** : reçoivent leurs colis et mettent à jour les stats de leur zone.
-- **Supervision** : récupère les infos des zones, met à jour les stats globales, vérifie si les 20 colis sont atteints, envoie l'état au processus Affichage (pipe nommé) et prévient le thread Main par **signal**.
-
-**Le point libre :** la communication entre les zones et la Supervision est à notre choix (mutex, sémaphores, variables de condition, etc.) et doit être **justifiée**.
+Trois processus, qui se parlent par des **tubes nommés** :
 
 ```
-Utilisateur → [Main] --pipe nommé--> [TRI : Main → Tri → Zones A/B/C → Supervision] --pipe nommé--> [Affichage]
-                 ↑______signaux______|                                   |______signaux______↑
+Utilisateur → [Main] ──tube nommé──> [TRI] ──tube nommé──> [Affichage]
+                  ↑___________ signaux ___________↓
 ```
+
+- **Main** lit les commandes au clavier et les transmet.
+- **TRI** fait tout le travail, avec **6 threads** :
+  - un thread principal qui crée les autres, lit le tube venant de Main et gère `QUIT` ;
+  - un thread *Tri & Routage* qui valide chaque colis et l'envoie vers sa zone ;
+  - trois threads *Zone A, B, C*, un par zone, qui reçoivent leurs colis par des **tubes anonymes** et tiennent leurs statistiques ;
+  - un thread *Supervision* qui rassemble les infos des zones, compte jusqu'à 20 et envoie l'état courant à l'affichage.
+- **Affichage** montre l'état du centre dans la console et garde l'historique des colis dans un fichier journal.
+
+Le choix du mécanisme de communication entre les zones et la supervision (mutex, sémaphores, variables de condition…) est laissé libre par le sujet, à condition de le justifier.
+
+## Ce qui est fait
+
+- Le **sujet** est dans le dépôt (`Sujet Moodle/`).
+- Un premier fichier `src/pipes.c` explore le mécanisme de base : deux processus qui s'écrivent chacun leur tour dans un tube, en se donnant la main par un second petit tube de signalisation. C'est le principe de la « sonnette » qui servira à synchroniser les composants du centre.
+- Une structure de projet avec en-têtes (`includes/`) et un `MAKEFILE` à compléter.
+
+Ce premier fichier n'est pas encore complet : il ne compile pas en l'état.
+
+## Ce qu'il reste à faire
+
+L'ensemble des trois processus et des six threads, la validation des colis, les statistiques, le journal, et l'arrêt propre par signaux.
+
+## Ce que j'ai fait
+
+J'ai mis en place le dépôt, intégré le sujet, et écrit le premier exercice sur les tubes (`pipes.c`). C'est la base sur laquelle le reste devait s'appuyer.
+
+## Compétences visées
+
+Création de processus (`fork`), tubes anonymes et nommés, threads POSIX, synchronisation, signaux, gestion propre des erreurs d'appels système.
